@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.yg.installerx"
+    android:versionCode="1"
+    android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36" />
+    <application
+        android:name=".InstallerXApp"
+        android:label="InstallerX"
+        android:allowBackup="false"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.INFO" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <receiver
+            android:name=".InstallResultReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.yg.installerx.INSTALL_RESULT" />
+            </intent-filter>
+        </receiver>
+        <provider
+            android:name="io.github.libxposed.service.XposedProvider"
+            android:authorities="com.yg.installerx.XposedService"
+            android:exported="true" />
+        <meta-data android:name="xposedmodule" android:value="true" />
+        <meta-data android:name="xposeddescription" android:value="ColorOS/Realme 应用安装器 (com.oplus.appdetail) 扩展与核心破解" />
+        <meta-data android:name="xposedminversion" android:value="102" />
+    </application>
+</manifest>
