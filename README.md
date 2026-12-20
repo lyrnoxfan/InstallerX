@@ -116,9 +116,12 @@ export APKSIGNER=/path/to/apksigner
   `WebView` 加载。
 - “强制启用 32 位支持”在纯 64 位设备（无 32 位 zygote）上需要 ROM / 内核支持，
   当前仅保留开关，未实现属性伪造。
-- 静默安装通过 `ActivityTaskManagerService` 拦截安装 Intent 并在 system_server
-  内创建 PackageInstaller 会话，不启动安装器 Activity；如果 system_server hook 未
-  加载（未重启），会回退到 packageinstaller 进程内的静默安装实现。
+- 静默安装通过 `ActivityTaskManagerService` 拦截安装 Intent，不启动安装器 Activity：
+  system_server 用原始调用方的 uid 给 `com.android.packageinstaller` 补上 content URI
+  读授权，再通过显式广播把安装请求交给 packageinstaller 进程内的
+  `OppoPackageInstallerReceiver` hook，由该进程创建 PackageInstaller 会话完成安装。
+  这样可以避开 system_server 无 `/sdcard` 读权限以及 ColorOS v2 安装器对混合大小写
+  包名做小写化导致 `ApkLite specified package ... inconsistent with ...` 的问题。
 - 安装成功后不删除 APK 通过拦截安装器进程内的 `File.delete()`（外部存储 `.apk`）
   以及跳过 AppDetail 的 `runClearCacheAndSourceApk` 实现。
 

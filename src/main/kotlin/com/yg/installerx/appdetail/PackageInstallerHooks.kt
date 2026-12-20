@@ -62,6 +62,27 @@ object PackageInstallerHooks {
 
     private fun installSilentInstallHook(cl: ClassLoader) {
         try {
+            val receiver = cl.loadClass("com.android.packageinstaller.oplus.receiver.OppoPackageInstallerReceiver")
+            val onReceive = receiver.getDeclaredMethod(
+                "onReceive", Context::class.java, Intent::class.java
+            )
+            XposedHelper.hookBefore(onReceive) { cb ->
+                if (!Config.isSilentInstallEnabled()) return@hookBefore
+                val intent = cb.args.getOrNull(1) as? Intent ?: return@hookBefore
+                if (!intent.getBooleanExtra(SilentInstall.EXTRA_SILENT, false)) return@hookBefore
+                val context = cb.args.getOrNull(0) as? Context ?: return@hookBefore
+                val orig = intent.getParcelableExtra<Intent>(SilentInstall.EXTRA_ORIG)
+                    ?: Intent(Intent.ACTION_VIEW).setDataAndType(intent.data, intent.type)
+                if (orig.data == null) return@hookBefore
+                XposedHelper.log("receiver silent install: uri=${orig.data}")
+                SilentInstall.start(context, orig)
+                cb.returnAndSkip(null)
+            }
+            XposedHelper.log("hooked OppoPackageInstallerReceiver.onReceive")
+        } catch (t: Throwable) {
+            XposedHelper.log("hook OppoPackageInstallerReceiver failed", t)
+        }
+        try {
             val installStart = cl.loadClass("com.android.packageinstaller.InstallStart")
             val a = installStart.declaredMethods.firstOrNull {
                 it.name == "a" && it.parameterCount == 2 &&

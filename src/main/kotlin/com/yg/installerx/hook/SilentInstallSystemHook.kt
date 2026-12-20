@@ -2,6 +2,7 @@ package com.yg.installerx.hook
 
 import android.content.Context
 import android.content.Intent
+import android.os.Binder
 import com.yg.installerx.Config
 import com.yg.installerx.XposedHelper
 import java.lang.reflect.Modifier
@@ -26,7 +27,7 @@ object SilentInstallSystemHook : BaseHook() {
                 val svc = cb.thisObject ?: return@hookBefore
                 val ctx = getContext(svc) ?: return@hookBefore
                 XposedHelper.log("intercept system startActivity for silent install: ${intent.action} ${intent.data}")
-                SilentInstallSystem.start(ctx, intent)
+                SilentInstallSystem.start(ctx, intent, Binder.getCallingUid())
                 cb.returnAndSkip(0)
             }
             XposedHelper.log("hooked ActivityTaskManagerService.${m.name}(${m.parameterCount})")

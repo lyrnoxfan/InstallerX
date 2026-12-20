@@ -3,40 +3,43 @@ package com.yg.installerx.appdetail
 import android.app.Activity
 import android.app.PendingIntent
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
-import com.yg.installerx.Config
 import com.yg.installerx.XposedHelper
 import java.io.File
 
 object SilentInstall {
-    fun start(activity: Activity, intent: Intent) {
+    const val EXTRA_SILENT = "installerx_silent_broadcast"
+    const val EXTRA_ORIG = "installerx_orig_intent"
+
+    fun start(context: Context, intent: Intent) {
         val uri = intent.data
         if (uri == null) {
-            activity.finish()
+            if (context is Activity) context.finish()
             return
         }
         val handler = Handler(Looper.getMainLooper())
-        val appContext = activity.applicationContext
-        XposedHelper.log("silent install start: uri=$uri")
+        val appContext = context.applicationContext ?: context
+        XposedHelper.log("silent install start: uri=$uri from=${context.javaClass.name}")
         Thread({
             var tmp: File? = null
             try {
-                tmp = File(activity.cacheDir, "installerx_silent_${System.currentTimeMillis()}.apk")
-                val input = activity.contentResolver.openInputStream(uri)
-                if (input == null) throw IllegalStateException("cannot open input stream")
+                tmp = File.createTempFile("installerx_silent_", ".apk", appContext.cacheDir)
+                val input = appContext.contentResolver.openInputStream(uri)
+                if (input == null) throw IllegalStateException("cannot open input stream: $uri")
                 input.use { inp ->
                     tmp.outputStream().use { out -> inp.copyTo(out) }
                 }
-                val installer = activity.packageManager.packageInstaller
+                val installer = appContext.packageManager.packageInstaller
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                 params.setSize(tmp.length())
                 try {
-                    params.setInstallerPackageName(activity.packageName)
+                    params.setInstallerPackageName(appContext.packageName)
                 } catch (_: Throwable) {
                 }
                 try {
@@ -51,9 +54,9 @@ object SilentInstall {
                 }
                 val piIntent = Intent("com.yg.installerx.INSTALL_RESULT")
                 piIntent.component = ComponentName("com.yg.installerx", "com.yg.installerx.InstallResultReceiver")
-                piIntent.putExtra("from", activity.packageName)
+                piIntent.putExtra("from", appContext.packageName)
                 val pending = PendingIntent.getBroadcast(
-                    activity, sessionId, piIntent,
+                    appContext, sessionId, piIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
                 )
                 session.commit(pending.intentSender)
@@ -69,7 +72,9 @@ object SilentInstall {
                     tmp?.delete()
                 } catch (_: Throwable) {
                 }
-                handler.post { activity.finish() }
+                if (context is Activity) {
+                    handler.post { context.finish() }
+                }
             }
         }, "InstallerX-SilentInstall").start()
     }
