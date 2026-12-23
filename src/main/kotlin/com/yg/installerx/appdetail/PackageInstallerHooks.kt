@@ -9,6 +9,7 @@ import android.os.Bundle
 import com.yg.installerx.Config
 import com.yg.installerx.UiAutomation
 import com.yg.installerx.XposedHelper
+import com.yg.installerx.hook.SilentInstallSystem
 
 object PackageInstallerHooks {
     private const val PKG = "com.android.packageinstaller"
@@ -70,6 +71,7 @@ object PackageInstallerHooks {
                 if (!Config.isSilentInstallEnabled()) return@hookBefore
                 val intent = cb.args.getOrNull(1) as? Intent ?: return@hookBefore
                 if (!intent.getBooleanExtra(SilentInstall.EXTRA_SILENT, false)) return@hookBefore
+                if (intent.getBooleanExtra(SilentInstallSystem.BYPASS_EXTRA, false)) return@hookBefore
                 val context = cb.args.getOrNull(0) as? Context ?: return@hookBefore
                 val orig = intent.getParcelableExtra<Intent>(SilentInstall.EXTRA_ORIG)
                     ?: Intent(Intent.ACTION_VIEW).setDataAndType(intent.data, intent.type)
@@ -94,6 +96,7 @@ object PackageInstallerHooks {
                     if (!Config.isSilentInstallEnabled()) return@hookBefore
                     val activity = cb.thisObject as? Activity ?: return@hookBefore
                     val intent = cb.args[1] as? Intent ?: return@hookBefore
+                    if (intent.getBooleanExtra(SilentInstallSystem.BYPASS_EXTRA, false)) return@hookBefore
                     if (intent.data == null) return@hookBefore
                     SilentInstall.start(activity, intent)
                     cb.returnAndSkip(null)
@@ -112,6 +115,7 @@ object PackageInstallerHooks {
                 val activity = cb.thisObject as? Activity ?: return@hookBefore
                 if (!activity.javaClass.name.endsWith("InstallStart")) return@hookBefore
                 val intent = cb.args[0] as? Intent ?: return@hookBefore
+                if (intent.getBooleanExtra(SilentInstallSystem.BYPASS_EXTRA, false)) return@hookBefore
                 if (intent.data == null) return@hookBefore
                 XposedHelper.log("intercept InstallStart.startActivityForResult for silent install")
                 SilentInstall.start(activity, intent)
@@ -129,6 +133,7 @@ object PackageInstallerHooks {
                 val activity = cb.thisObject as? Activity ?: return@hookBefore
                 if (!activity.javaClass.name.endsWith("InstallStart")) return@hookBefore
                 val intent = cb.args[0] as? Intent ?: return@hookBefore
+                if (intent.getBooleanExtra(SilentInstallSystem.BYPASS_EXTRA, false)) return@hookBefore
                 if (intent.data == null) return@hookBefore
                 XposedHelper.log("intercept InstallStart.startActivityForResult(3) for silent install")
                 SilentInstall.start(activity, intent)

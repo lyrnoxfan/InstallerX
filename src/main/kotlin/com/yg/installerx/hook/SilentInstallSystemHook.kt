@@ -27,8 +27,19 @@ object SilentInstallSystemHook : BaseHook() {
                 val svc = cb.thisObject ?: return@hookBefore
                 val ctx = getContext(svc) ?: return@hookBefore
                 XposedHelper.log("intercept system startActivity for silent install: ${intent.action} ${intent.data}")
-                SilentInstallSystem.start(ctx, intent, Binder.getCallingUid())
-                cb.returnAndSkip(0)
+                val handled = try {
+                    SilentInstallSystem.start(ctx, intent, Binder.getCallingUid())
+                } catch (t: Throwable) {
+                    XposedHelper.log("system silent install failed", t)
+                    false
+                }
+                if (handled) {
+                    cb.returnAndSkip(0)
+                } else {
+                    // 静默安装没能发出时，标记后放行给正常安装器，避免把安装请求吞掉。
+                    intent.putExtra(SilentInstallSystem.BYPASS_EXTRA, true)
+                    XposedHelper.log("pass through to normal installer")
+                }
             }
             XposedHelper.log("hooked ActivityTaskManagerService.${m.name}(${m.parameterCount})")
         }

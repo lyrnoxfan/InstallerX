@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import com.yg.installerx.XposedHelper
+import com.yg.installerx.hook.SilentInstallSystem
 import java.io.File
 
 object SilentInstall {
@@ -54,6 +55,7 @@ object SilentInstall {
                 }
                 val piIntent = Intent("com.yg.installerx.INSTALL_RESULT")
                 piIntent.component = ComponentName("com.yg.installerx", "com.yg.installerx.InstallResultReceiver")
+                piIntent.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
                 piIntent.putExtra("from", appContext.packageName)
                 val pending = PendingIntent.getBroadcast(
                     appContext, sessionId, piIntent,
@@ -66,6 +68,7 @@ object SilentInstall {
                 XposedHelper.log("silent install failed", t)
                 handler.post {
                     Toast.makeText(appContext, "静默安装失败: ${t.message}", Toast.LENGTH_LONG).show()
+                    fallbackToNormalUi(appContext, intent)
                 }
             } finally {
                 try {
@@ -77,5 +80,17 @@ object SilentInstall {
                 }
             }
         }, "InstallerX-SilentInstall").start()
+    }
+
+    private fun fallbackToNormalUi(context: Context, intent: Intent) {
+        try {
+            val fallback = Intent(intent)
+            fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            fallback.putExtra(SilentInstallSystem.BYPASS_EXTRA, true)
+            context.startActivity(fallback)
+            XposedHelper.log("silent install fallback to normal installer UI")
+        } catch (t: Throwable) {
+            XposedHelper.log("fallback to normal installer UI failed", t)
+        }
     }
 }

@@ -29,15 +29,24 @@ object SilentInstallSystem {
      * 再把安装请求通过显式广播交给 packageinstaller 进程内的静默安装 hook 处理。
      * 整个过程不启动任何 Activity。
      */
-    fun start(context: Context, intent: Intent, callingUid: Int) {
-        val uri = intent.data ?: return
+    fun start(context: Context, intent: Intent, callingUid: Int): Boolean {
+        val uri = intent.data ?: return false
+        if (uri.scheme != "content") {
+            XposedHelper.log("skip silent install for non-content uri: $uri")
+            return false
+        }
         XposedHelper.log("system silent install route: uri=$uri callerUid=$callingUid")
-        try {
+        val granted = try {
             grantUriToPackageInstaller(intent, callingUid)
         } catch (t: Throwable) {
             XposedHelper.log("grant uri to packageinstaller failed", t)
+            false
         }
-        try {
+        if (!granted) {
+            XposedHelper.log("silent install not dispatched (uri grant failed), fall back to normal installer")
+            return false
+        }
+        return try {
             val broadcast = Intent(ACTION)
             broadcast.component = ComponentName(
                 "com.android.packageinstaller",
@@ -52,17 +61,22 @@ object SilentInstallSystem {
             broadcast.setDataAndType(intent.data, intent.type)
             context.sendBroadcast(broadcast)
             XposedHelper.log("system silent install broadcast sent")
+            true
         } catch (t: Throwable) {
             XposedHelper.log("system silent install broadcast failed", t)
+            false
         }
     }
 
-    private fun grantUriToPackageInstaller(intent: Intent, callingUid: Int) {
-        val localServices = Class.forName("com.android.server.LocalServices")
+    private fun grantUriToPackageInstaller(intent: Intent, callingUid: Int): Boolean {
+        // 模块自己的 ClassLoader 只能看到 boot classpath（framework.jar），
+        // 看不到 services.jar 里的 com.android.server.* 类；必须使用宿主 ClassLoader。
+        val host = XposedHelper.hostClassLoader
+        val localServices = host.loadClass("com.android.server.LocalServices")
         val getService = localServices.getMethod("getService", Class::class.java)
-        val ugmClass = Class.forName("com.android.server.uri.UriGrantsManagerInternal")
-        val ugm = getService.invoke(null, ugmClass) ?: return
-        val neededClass = Class.forName("com.android.server.uri.NeededUriGrants")
+        val ugmClass = host.loadClass("com.android.server.uri.UriGrantsManagerInternal")
+        val ugm = getService.invoke(null, ugmClass) ?: return false
+        val neededClass = host.loadClass("com.android.server.uri.NeededUriGrants")
         val check = ugmClass.getMethod(
             "checkGrantUriPermissionFromIntent",
             Intent::class.java,
@@ -70,17 +84,19 @@ object SilentInstallSystem {
             String::class.java,
             Int::class.javaPrimitiveType
         )
+        // 这台设备上 com.android.packageinstaller 只装在 user 0；UserHandle.getUserId 是隐藏 API。
         val needed = check.invoke(ugm, intent, callingUid, "com.android.packageinstaller", 0)
         if (needed == null) {
             XposedHelper.log("no needed uri grants (callerUid=$callingUid)")
-            return
+            return false
         }
         val grant = ugmClass.getMethod(
             "grantUriPermissionUncheckedFromIntent",
             neededClass,
-            Class.forName("com.android.server.uri.UriPermissionOwner")
+            host.loadClass("com.android.server.uri.UriPermissionOwner")
         )
         grant.invoke(ugm, needed, null)
         XposedHelper.log("granted uri permission to packageinstaller")
+        return true
     }
 }
