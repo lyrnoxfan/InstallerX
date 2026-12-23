@@ -1,0 +1,112 @@
+name: Build and Release APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-34" "platforms;android-36" "build-tools;35.0.0"
+
+      - name: Download build dependencies
+        run: |
+          set -euxo pipefail
+          DEPS="$RUNNER_TEMP/ix-deps"
+          mkdir -p "$DEPS"
+          curl -fsSL -o "$DEPS/kotlin-compiler.zip" \
+            https://github.com/JetBrains/kotlin/releases/download/v2.1.0/kotlin-compiler-2.1.0.zip
+          unzip -q "$DEPS/kotlin-compiler.zip" -d "$RUNNER_TEMP"
+          curl -fsSL -o "$DEPS/r8.jar" \
+            https://dl.google.com/dl/android/maven2/com/android/tools/r8/8.9.35/r8-8.9.35.jar
+          for artifact in api service interface; do
+            curl -fsSL -o "$DEPS/$artifact.aar" \
+              "https://repo1.maven.org/maven2/io/github/libxposed/$artifact/102.0.0/$artifact-102.0.0.aar"
+            unzip -p "$DEPS/$artifact.aar" classes.jar > "$DEPS/$artifact.jar"
+          done
+
+      - name: Decode signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64:-}" ]; then
+            echo "KEYSTORE_BASE64 secret is missing" >&2
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/installerx.keystore"
+
+      - name: Build APK
+        run: |
+          set -euxo pipefail
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          export ANDROID_JAR="$SDK/platforms/android-36/android.jar"
+          export ANDROID_JAR_LINK="$SDK/platforms/android-34/android.jar"
+          export AAPT2="$SDK/build-tools/35.0.0/aapt2"
+          export ZIPALIGN="$SDK/build-tools/35.0.0/zipalign"
+          export APKSIGNER="$SDK/build-tools/35.0.0/apksigner"
+          export KOTLINC="$RUNNER_TEMP/kotlinc/bin/kotlinc"
+          export KOTLIN_STDLIB="$RUNNER_TEMP/kotlinc/lib/kotlin-stdlib.jar"
+          export R8_JAR="$RUNNER_TEMP/ix-deps/r8.jar"
+          export LIBXPOSED_API="$RUNNER_TEMP/ix-deps/api.jar"
+          export LIBXPOSED_SERVICE="$RUNNER_TEMP/ix-deps/service.jar"
+          export LIBXPOSED_INTERFACE="$RUNNER_TEMP/ix-deps/interface.jar"
+          export KEYSTORE="$RUNNER_TEMP/installerx.keystore"
+          export KS_PASS=android KEY_ALIAS=installerx KEY_PASS=android
+          ./build.sh
+
+      - name: Read version
+        id: version
+        run: |
+          VERSION=$(grep -oE 'android:versionName="[^"]+"' AndroidManifest.xml | head -1 | sed 's/.*="//;s/"$//')
+          echo "name=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare release asset
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          cp build/InstallerX.apk "InstallerX-${TAG}.apk"
+          ls -l "InstallerX-${TAG}.apk"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: InstallerX-${{ steps.version.outputs.tag }}
+          path: InstallerX-${{ steps.version.outputs.tag }}.apk
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.version.outputs.tag }}"
+          ASSET="InstallerX-${TAG}.apk"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            gh release create "$TAG" "$ASSET" \
+              --title "InstallerX ${TAG}" \
+              --target "$GITHUB_SHA" \
+              --generate-notes
+          fi

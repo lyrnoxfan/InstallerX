@@ -20,12 +20,17 @@ KS_PASS="${KS_PASS:-android}"
 KEY_ALIAS="${KEY_ALIAS:-installerx}"
 KEY_PASS="${KEY_PASS:-android}"
 
+# Resolve the keystore path before the script changes into build/.
+if [[ "$KEYSTORE" != /* ]]; then
+  KEYSTORE="$(pwd)/$KEYSTORE"
+fi
+
 rm -rf build/classes build/classes.jar build/d8out build/apk build/unsigned.apk build/aligned.apk build/InstallerX.apk
 mkdir -p build/classes build/d8out
 
 "$KOTLINC" -jvm-target 1.8 -Xlambdas=class -Xsam-conversions=class \
   -classpath "$ANDROID_JAR:$LIBXPOSED_API:$LIBXPOSED_SERVICE" \
-  -d build/classes $(find src/main/kotlin -name '*.kt') 2>&1 | grep -v '^warning:' || true
+  -d build/classes $(find src/main/kotlin -name '*.kt')
 
 python3 - <<'PY'
 import zipfile, os
