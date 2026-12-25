@@ -55,12 +55,10 @@ object Config {
         KEEP_APK
     )
 
-    // All features requested by the user are enabled by default except the two
-    // dangerous / hardware-dependent switches that are off in the reference UI.
+    // Missing, unreadable and future keys must not turn off system protections.
     fun defaultOf(key: String): Boolean = when (key) {
-        USE_PREVIOUS_SIGNATURES -> false
-        FORCE_32BIT_SUPPORT -> false
-        else -> true
+        KEEP_APK, SHOW_PACKAGE_INFO, REMOVE_INSTALL_ADS -> true
+        else -> false
     }
 
     private fun get(key: String): Boolean = try {

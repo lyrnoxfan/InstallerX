@@ -1,18 +1,50 @@
 package com.yg.installerx
 
 import android.app.Activity
-import android.content.SharedPreferences
+import android.app.AlertDialog
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
-import android.view.Gravity
-import android.view.ViewGroup
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
+import com.yg.installerx.SettingsStore.Phase
 
 class MainActivity : Activity() {
-    private lateinit var prefs: SharedPreferences
+    private val store get() = (application as InstallerXApp).settings
+    private val observe: (SettingsStore.State) -> Unit = ::render
+    private val switches = linkedMapOf<Item, Switch>()
+    private lateinit var status: TextView
+    private lateinit var detail: TextView
+    private var binding = false
+    private var confirmation: AlertDialog? = null
+    private val night get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    private val colors by lazy { if (night) dark else light }
+
+    private data class Palette(val page: Int, val surface: Int, val ink: Int, val muted: Int,
+                               val accent: Int, val tint: Int, val warning: Int, val divider: Int)
+
+    private companion object {
+        val light = Palette(0xfff3f6f9.toInt(), Color.WHITE, 0xff162534.toInt(), 0xff506171.toInt(),
+            0xff00695f.toInt(), 0xffd9f4ed.toInt(), 0xff994315.toInt(), 0xffe1e8ed.toInt())
+        val dark = Palette(0xff101518.toInt(), 0xff1b2329.toInt(), 0xffedf3f8.toInt(), 0xffb9c7d2.toInt(),
+            0xff76ddcc.toInt(), 0xff133b38.toInt(), 0xffffbc89.toInt(), 0xff334047.toInt())
+    }
 
     private data class Item(val key: String, val title: String, val summary: String)
 
@@ -31,109 +63,186 @@ class MainActivity : Activity() {
         Item(Config.BYPASS_MIN_SDK, "绕过最低 SDK 版本限制", "允许安装 minSdkVersion 高于当前系统版本的 APK")
     )
 
+    private val displayItems = listOf(
+        Item(Config.KEEP_APK, "保留安装包", "安装成功后保留原始 APK 文件"),
+        Item(Config.SHOW_PACKAGE_INFO, "显示安装包信息", "在安装页显示包名、版本、来源和文件路径"),
+        Item(Config.REMOVE_INSTALL_ADS, "隐藏推荐内容", "隐藏安装完成页和卸载页的推荐卡片")
+    )
+
     private val installerItems = listOf(
         Item(Config.DISABLE_APPDETAIL_REDIRECT, "禁用启动 AppDetail", "跳过定制安装器 AppDetail 扫描，改用系统安装器界面"),
         Item(Config.SKIP_APK_SCAN, "跳过 APK 扫描", "跳过应用安装器的病毒/风险扫描页"),
-        Item(Config.REMOVE_INSTALL_ADS, "移除安装完成广告", "隐藏安装完成页和卸载页的推荐广告卡片"),
         Item(Config.SILENT_INSTALL, "后台静默安装", "打开 APK 后在后台直接安装，不显示安装器界面"),
-        Item(Config.KEEP_APK, "安装成功后不删除安装包", "阻止安装器在安装完成后删除源 APK 文件"),
         Item(Config.AUTO_CLICK_INSTALL, "自动点击安装按钮", "安装确认页自动点击安装/继续安装"),
         Item(Config.AUTO_CLICK_UNINSTALL, "自动点击卸载按钮", "卸载确认页自动点击卸载/确定卸载"),
-        Item(Config.SHOW_PACKAGE_INFO, "显示更多安装包信息", "在安装页面顶部显示包名、版本、来源和 APK 路径"),
         Item(Config.REMOVE_ADB_INSTALL_CONFIRM, "移除 ADB 安装确认", "自动确认 ADB 安装并跳过验证确认"),
-        Item(Config.BLOCK_APPDETAIL_NETWORK, "禁用应用安装器联网", "永久阻断 com.oplus.appdetail 的网络访问（模块级拦截 + 权限回收）"),
-        Item(Config.FORCE_32BIT_SUPPORT, "强制启用 32 位支持", "当前设备为纯 64 位（无 32 位 zygote），此项需要 ROM 底层支持并重启")
+        Item(Config.BLOCK_APPDETAIL_NETWORK, "限制安装器联网", "仅拦截安装器进程内的部分网络请求，不会撤销系统权限")
     )
 
+    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (night) setTheme(android.R.style.Theme_Material_NoActionBar)
         super.onCreate(savedInstanceState)
-        InstallerXApp.reloadListener = {
-            runOnUiThread {
-                if (!isFinishing) recreate()
-            }
+        val root = column().apply { setPadding(dp(16), dp(20), dp(16), dp(32)) }
+        val scroll = ScrollView(this).apply {
+            id = android.R.id.list // Stable ID lets Android restore scroll position after rotation.
+            setBackgroundColor(colors.page)
+            addView(root, MATCH_PARENT, WRAP_CONTENT)
         }
-        prefs = InstallerXApp.rwPrefs ?: getSharedPreferences("conf", MODE_PRIVATE)
-        val density = resources.displayMetrics.density
-        val dp: (Int) -> Int = { v -> (v * density + 0.5f).toInt() }
-
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
-        root.setPadding(dp(16), dp(20), dp(16), dp(24))
-        root.setBackgroundColor(Color.WHITE)
-
-        val title = TextView(this)
-        title.text = "InstallerX"
-        title.textSize = 22f
-        title.setTextColor(Color.BLACK)
-        root.addView(title)
-
-        val subtitle = TextView(this)
-        subtitle.text = "ColorOS / Realme 应用安装器扩展\n核心破解 (system_server) + com.oplus.appdetail 安装器界面 + 联网禁用"
-        subtitle.textSize = 12f
-        subtitle.setTextColor(Color.DKGRAY)
-        subtitle.setPadding(0, dp(4), 0, dp(12))
-        root.addView(subtitle)
-
-        addSection(root, "核心破解", coreItems, dp)
-        addSection(root, "应用安装相关", installerItems, dp)
-
-        val hint = TextView(this)
-        hint.text = "提示：所有开关默认开启（安装时始终使用已装签名、32 位支持除外）。修改后立即生效；核心破解作用于 system_server，部分变更建议重启目标应用或系统。"
-        hint.textSize = 11f
-        hint.setTextColor(Color.GRAY)
-        hint.setPadding(0, dp(12), 0, 0)
-        root.addView(hint)
-
-        val scroll = ScrollView(this)
-        scroll.addView(root)
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            scroll.setOnApplyWindowInsetsListener { view, insets ->
+                val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                val margin = ((view.width - safe.left - safe.right - dp(680)) / 2).coerceAtLeast(0)
+                view.setPadding(safe.left + margin, safe.top, safe.right + margin, safe.bottom)
+                insets
+            }
+            scroll.addOnLayoutChangeListener { view, left, _, right, _, oldLeft, _, oldRight, _ ->
+                if (right - left != oldRight - oldLeft) view.requestApplyInsets()
+            }
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
+        }
+        root.addView(label("InstallerX", 30, colors.ink, true).apply {
+            setPadding(dp(4), 0, dp(4), dp(14))
+        })
+        status = label("", 17, colors.accent, true).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        detail = label("", 14, colors.muted).apply { setPadding(0, dp(4), 0, 0) }
+        root.addView(column().apply {
+            background = rounded(colors.tint)
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+            addView(status)
+            addView(detail)
+        })
+        section(root, "显示与文件", displayItems)
+        section(root, "安装与卸载", installerItems)
+        section(root, "系统兼容性与校验", coreItems)
+        root.addView(label("32 位支持尚未实现。部分系统设置需重启相关进程后才会生效。", 13, colors.muted).apply {
+            setPadding(dp(6), dp(18), dp(6), 0)
+        })
         setContentView(scroll)
+        if (Build.VERSION.SDK_INT >= 30) {
+            // PhoneWindow needs its DecorView before accessing the insets controller.
+            val bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (night) 0 else bars, bars)
+        }
     }
 
-    private fun addSection(parent: LinearLayout, title: String, items: List<Item>, dp: (Int) -> Int) {
-        val header = TextView(this)
-        header.text = title
-        header.textSize = 16f
-        header.setTextColor(Color.parseColor("#3F51B5"))
-        header.setPadding(0, dp(16), 0, dp(6))
-        parent.addView(header)
+    override fun onStart() {
+        super.onStart()
+        store.observe(observe)
+    }
 
-        for (item in items) {
-            val row = LinearLayout(this)
-            row.orientation = LinearLayout.HORIZONTAL
-            row.gravity = Gravity.CENTER_VERTICAL
-            row.setPadding(0, dp(10), 0, dp(10))
+    override fun onStop() {
+        store.remove(observe)
+        confirmation?.dismiss()
+        super.onStop()
+    }
 
-            val texts = LinearLayout(this)
-            texts.orientation = LinearLayout.VERTICAL
-            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            texts.layoutParams = lp
-
-            val t = TextView(this)
-            t.text = item.title
-            t.textSize = 15f
-            t.setTextColor(Color.BLACK)
-            texts.addView(t)
-
-            val s = TextView(this)
-            s.text = item.summary
-            s.textSize = 11f
-            s.setTextColor(Color.GRAY)
-            texts.addView(s)
-
-            val sw = Switch(this)
-            sw.isChecked = prefs.getBoolean(item.key, Config.defaultOf(item.key))
-            sw.setOnCheckedChangeListener { _, checked ->
-                val p = InstallerXApp.rwPrefs ?: getSharedPreferences("conf", MODE_PRIVATE)
-                p.edit().putBoolean(item.key, checked).apply()
+    private fun section(parent: LinearLayout, name: String, items: List<Item>) {
+        parent.addView(label(name, 15, colors.accent, true).apply {
+            isAccessibilityHeading = true
+            setPadding(dp(6), dp(22), dp(6), dp(8))
+        })
+        val card = column().apply { background = rounded(colors.surface); clipToOutline = true }
+        items.forEachIndexed { index, item ->
+            if (index > 0) card.addView(View(this).apply { setBackgroundColor(colors.divider) },
+                LinearLayout.LayoutParams(MATCH_PARENT, 1).apply { marginStart = dp(16); marginEnd = dp(16) })
+            val control = Switch(this).apply {
+                isSaveEnabled = false // The framework snapshot, not saved view state, owns the value.
+                isEnabled = false
+                setSingleLine(false)
+                setTextColor(colors.ink)
+                textSize = 16f
+                text = item.caption()
+                switchPadding = dp(12)
+                minHeight = dp(64)
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                thumbTintList = tint(colors.accent, colors.muted)
+                trackTintList = tint(colors.accent, colors.muted).withAlpha(85)
+                setOnCheckedChangeListener { button, checked ->
+                    if (binding) return@setOnCheckedChangeListener
+                    val snapshot = store.state
+                    // Keep the last confirmed value while waiting for acknowledgement.
+                    button.isChecked = snapshot.value(item.key) == true
+                    if (snapshot.phase != Phase.READY) return@setOnCheckedChangeListener
+                    if (checked && item !in displayItems) {
+                        confirmation = AlertDialog.Builder(this@MainActivity)
+                            .setTitle(item.title)
+                            .setMessage("这项设置可能减少安装保护或影响其他应用。请确认你了解影响。")
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .setPositiveButton(android.R.string.ok) { _, _ -> store.save(snapshot, item.key, true) }
+                            .show()
+                    } else store.save(snapshot, item.key, checked)
+                }
             }
-            row.addView(texts)
-            row.addView(sw)
-            parent.addView(row)
-
-            val divider = TextView(this)
-            divider.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
-            divider.setBackgroundColor(Color.parseColor("#22000000"))
-            parent.addView(divider)
+            switches[item] = control
+            card.addView(control, MATCH_PARENT, WRAP_CONTENT)
         }
+        parent.addView(card, MATCH_PARENT, WRAP_CONTENT)
+    }
+
+    private fun render(state: SettingsStore.State) {
+        confirmation?.dismiss()
+        confirmation = null
+        val invalid = switches.keys.count { state.value(it.key) == null }
+        val (title, body) = when (state.phase) {
+            Phase.OFFLINE -> "未连接 · 只读" to "当前展示默认值。连接配置服务后会自动刷新。"
+            Phase.LOADING -> "正在读取设置" to "当前展示默认值，请稍候。"
+            Phase.READ_ERROR -> "读取失败 · 只读" to "当前展示默认值，请重新连接配置服务。"
+            Phase.SAVING -> "正在保存" to "等待服务确认，暂时保留原值。"
+            Phase.WRITE_ERROR -> "保存未确认 · 只读" to "显示上次确认的设置。请重新连接后核对。"
+            Phase.READY -> if (invalid > 0) "配置异常" to "有 $invalid 项格式错误，已单独停用。"
+                else "配置服务已连接" to "已开启 ${switches.keys.count { state.value(it.key) == true }} / ${switches.size} 项。连接状态不代表功能已生效。"
+        }
+        if (state.phase == Phase.WRITE_ERROR && status.text != title) {
+            Toast.makeText(this, body, Toast.LENGTH_LONG).show()
+        }
+        status.text = title
+        status.setTextColor(if (invalid > 0 || state.phase in listOf(Phase.READ_ERROR, Phase.WRITE_ERROR))
+            colors.warning else colors.accent)
+        detail.text = body
+        binding = true
+        try {
+            for ((item, control) in switches) {
+                val value = state.value(item.key)
+                control.isChecked = value == true
+                control.isEnabled = state.phase == Phase.READY && value != null
+                control.alpha = if (control.isEnabled || item.key == state.pending) 1f else 0.68f
+                val note = when {
+                    value == null -> "格式错误，已停用"
+                    item.key == state.pending -> "正在保存…"
+                    else -> null
+                }
+                if (control.tag != note) {
+                    control.tag = note
+                    control.text = item.caption(note)
+                }
+            }
+        } finally { binding = false }
+    }
+
+    private fun Item.caption(note: String? = null) = SpannableString("$title\n${note ?: summary}").apply {
+        val color = if (note == null) colors.muted else colors.warning
+        setSpan(ForegroundColorSpan(color), title.length + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setSpan(RelativeSizeSpan(0.85f), title.length + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+
+    private fun tint(on: Int, off: Int) = ColorStateList(
+        arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(on, off))
+    private fun dp(value: Int) = (resources.displayMetrics.density * value + 0.5f).toInt()
+    private fun rounded(color: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(20).toFloat()
+    }
+    private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    private fun label(value: String, size: Int, color: Int, bold: Boolean = false) = TextView(this).apply {
+        text = value
+        textSize = size.toFloat()
+        setTextColor(color)
+        if (bold) typeface = Typeface.DEFAULT_BOLD
     }
 }

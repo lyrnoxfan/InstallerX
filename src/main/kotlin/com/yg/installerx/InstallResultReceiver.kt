@@ -8,10 +8,13 @@ import android.widget.Toast
 
 class InstallResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != "com.yg.installerx.INSTALL_RESULT") return
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, Int.MIN_VALUE)
-        val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-        val pkg = intent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME)
+        if (status == Int.MIN_VALUE) return
+        val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)?.lineSequence()?.firstOrNull()?.take(120)
+        val pkg = intent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME)?.lineSequence()?.firstOrNull()?.take(120)
         val text = when (status) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> "安装尚未完成，等待用户确认"
             PackageInstaller.STATUS_SUCCESS -> "静默安装成功" + (if (!pkg.isNullOrEmpty()) ": $pkg" else "")
             PackageInstaller.STATUS_FAILURE_ABORTED -> "静默安装已取消" + (if (!msg.isNullOrEmpty()) " ($msg)" else "")
             PackageInstaller.STATUS_FAILURE_CONFLICT -> "静默安装冲突" + (if (!msg.isNullOrEmpty()) " ($msg)" else "")

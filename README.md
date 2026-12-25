@@ -43,9 +43,15 @@
 
 ### 设置界面
 
-模块自带一个简单的原生设置页，所有开关默认开启（“安装时始终使用已装应用的签名”
-和“强制启用 32 位支持”默认关闭）。设置通过 libxposed Service 写入框架的远程偏好，
-模块进程内实时读取。
+原生设置页跟随系统深浅色，按「显示与文件」「安装与卸载」「系统兼容性与校验」分组。
+服务卡片显示的是配置连接状态，并不表示每项功能都已在目标进程中生效。
+
+- **升级注意**：仅「保留安装包」「显示安装包信息」「隐藏推荐内容」默认开启。远程偏好中
+  明确保存的布尔值不变；以前依赖默认值、从未保存的项目采用新默认值。
+- 服务未连接或读取失败时，只读预览默认值，不写入本地副本。旧版本断线期间保存的
+  本地值不会自动同步。连接后原地刷新，不重建页面。
+- 修改会在后台提交，等待服务确认后才更新开关。提交失败时保留上次确认的显示值并
+  暂停写入，重新连接后请核对。格式异常的单项单独禁用。
 
 ## 目录结构
 
@@ -53,6 +59,8 @@
 src/main/kotlin/com/yg/installerx/
   XposedMain.kt              # libxposed 102 入口
   Config.kt                  # 远程偏好与默认值
+  MainActivity.kt            # 设置界面与连接提示
+  SettingsStore.kt           # 设置页读写状态和服务生命周期
   XposedHelper.kt            # hook / 日志 / Unsafe 工具
   UiAutomation.kt            # 通用自动点击、浮层、广告隐藏
   appdetail/                 # 安装器界面与静默安装
@@ -96,6 +104,23 @@ export APKSIGNER=/path/to/apksigner
 
 产物：`build/InstallerX.apk`。
 
+### 设置页回归测试
+
+测试位于 `src/test/kotlin`，不打进 APK。使用 JDK 17、JUnit 4.13.2 和 Robolectric
+4.14.1（模拟 Android 14）。`TEST_CP` 为测试依赖及其传递依赖的 JVM 类路径，包括
+AndroidX Test Monitor、Espresso Idling Resource 两个 AAR 中的 `classes.jar`。
+在已有 `build/classes` 的环境中执行：
+
+```bash
+CP="build/classes:$ANDROID_JAR:$LIBXPOSED_SERVICE:$LIBXPOSED_INTERFACE:$KOTLIN_STDLIB:$TEST_CP"
+"$KOTLINC" -cp "$CP" -Xfriend-paths=build/classes -d build/settings-tests \
+  src/test/kotlin/com/yg/installerx/*.kt
+java -cp "build/settings-tests:$CP" org.junit.runner.JUnitCore \
+  com.yg.installerx.SettingsStoreTest com.yg.installerx.SettingsUiTest
+```
+
+测试使用模拟存储，不依赖实际框架连接，也不执行安装或卸载。
+
 ## 安装与使用
 
 1. 安装 `InstallerX.apk`。
@@ -114,8 +139,9 @@ export APKSIGNER=/path/to/apksigner
 - 联网禁用是模块级 Java 网络层拦截。`INTERNET` 是安装期普通权限，`pm revoke` 无法
   撤销；模块在安装器进程内拦截 `Socket.connect`、`SocketChannel`、DNS、`URL` 与
   `WebView` 加载。
-- “强制启用 32 位支持”在无 32 位运行环境的设备上需要系统或内核支持，当前仅保留
-  开关，未实现属性伪造。
+- 32 位支持尚未实现，设置页只展示说明，不再提供无效开关。
+- 安装结果通知只接受具备 `android.permission.INSTALL_PACKAGES` 的发送方；部分定制系统
+  若未给发送方授予此权限，可能不显示通知。通知缺失不表示安装成功或失败。
 - 静默安装通过 `ActivityTaskManagerService` 拦截安装 Intent，不启动安装器 Activity：
   system_server 使用原始调用方的 uid 为安装入口进程补充 content URI 读授权，再通过
   显式广播把安装请求交给安装入口进程内的 hook，由该进程创建 PackageInstaller 会话
